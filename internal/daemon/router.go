@@ -844,6 +844,7 @@ func (w *ws) actionClosePaneLocked(id string) {
 	if p == nil {
 		return
 	}
+	oldFocus := w.lay.FocusedPane()
 	w.lay.ClosePane(id)
 	delete(w.panes, id)
 	delete(w.scroll, id)
@@ -857,6 +858,7 @@ func (w *ws) actionClosePaneLocked(id string) {
 	w.recomputeLocked()
 	w.checkpointLayoutLocked()
 	w.markAllDirtyLocked()
+	w.notifyFocusLocked(oldFocus, w.lay.FocusedPane())
 }
 
 // paneTitleLocked names a pane for menu titles.

@@ -159,8 +159,17 @@ func (t *State) parseEscStr(c rune) {
 	case '\a': // backwards compatiblity to xterm
 		t.state = t.parse
 		t.handleSTR()
+	case '\x18', '\x1a': // CAN, SUB — abort the sequence per ECMA-48 8.3.30
+		t.str.reset()
+		t.state = t.parse
 	default:
-		t.str.put(c)
+		// tide: if the STR buffer is full (stuck sequence, e.g. an app
+		// crashed mid-OSC), abort to ground so the pane is not permanently
+		// wedged. The overflowed sequence is discarded.
+		if !t.str.put(c) {
+			t.str.reset()
+			t.state = t.parse
+		}
 	}
 }
 

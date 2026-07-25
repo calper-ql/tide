@@ -314,9 +314,12 @@ func (t *State) handleCSIInter() {
 const kittyFlagsMask = 0x1f
 
 // kittyPush activates flags (CSI > flags u), saving the previous set so a
-// later pop restores it.
+// later pop restores it. The stack is capped at 32 entries to bound memory
+// from a runaway app.
 func (t *State) kittyPush(flags int) {
-	t.kittyStack = append(t.kittyStack, t.kittyFlags)
+	if len(t.kittyStack) < 32 {
+		t.kittyStack = append(t.kittyStack, t.kittyFlags)
+	}
 	t.kittyFlags = flags & kittyFlagsMask
 }
 

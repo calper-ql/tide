@@ -730,7 +730,12 @@ func (w *ws) placeCursorLocked(b *bytes.Buffer) {
 }
 
 // detachClientLocked sends the polite detach frame; the client exits and
-// closes the conn, which triggers normal cleanup.
+// closes the conn, which triggers normal cleanup. Also clear any stale
+// overlay so a future reattach does not resurrect the old menu.
 func (w *ws) detachClientLocked(conn *protocol.Conn) {
+	if w.overlay != nil {
+		w.overlay = nil
+		w.markAllDirtyLocked()
+	}
 	w.sendToLocked(conn, protocol.Message{Type: protocol.TypeDetached})
 }

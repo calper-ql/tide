@@ -27,15 +27,17 @@ func (s *strEscape) reset() {
 	s.args = nil
 }
 
-func (s *strEscape) put(c rune) {
+func (s *strEscape) put(c rune) bool {
 	// TODO: improve allocs with an array backed slice; bench first
 	if len(s.buf) < maxInflight {
 		s.buf = append(s.buf, c)
+		return true
 	}
 	// Going by st, it is better to remain silent when the STR sequence is not
 	// ended so that it is apparent to users something is wrong. The length sanity
 	// check ensures we don't absorb the entire stream into memory.
-	// TODO: see what rxvt or xterm does
+	// Return false to let the caller abort the stuck parser.
+	return false
 }
 
 func (s *strEscape) parse() {

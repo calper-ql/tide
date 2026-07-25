@@ -374,17 +374,35 @@ func (t *State) defaultCursor() Cursor {
 }
 
 // softReset implements DECSTR (CSI ! p): reset the pen, origin mode, IRM,
-// cursor visibility, the scroll region, and the saved cursor — WITHOUT
-// clearing the screen or moving the cursor (apps use it to get a clean slate
-// mid-session, e.g. before drawing a fresh UI).
+// cursor visibility, the scroll region, and the saved cursor, PLUS all
+// terminal modes that accumulate over app transitions — WITHOUT clearing the
+// screen or moving the cursor (apps use it to get a clean slate mid-session,
+// e.g. before drawing a fresh UI).
+//
+// The only flag preserved is ModeAltScreen: the app asked for it and a soft
+// reset should not flip back to the main buffer.
 func (t *State) softReset() {
 	def := t.defaultCursor()
 	t.cur.Attr = def.Attr
 	t.cur.State &^= cursorOrigin
 	t.curSaved = def
-	t.modMode(false, ModeInsert)
-	t.modMode(false, ModeHide)
 	t.setScroll(0, t.rows-1)
+
+	// Reset all accumulated DECSET/DECRST modes to power-on defaults.
+	// ModeWrap is the only mode set at power-on; ModeAltScreen survives
+	// because we are mid-session in the screen the app asked for.
+	alt := t.mode & ModeAltScreen
+	t.mode = ModeWrap | alt
+
+	// tide: reset keyboard-protocol enhancements so the next app starts
+	// with a clean slate (the previous app's push/pop or modifyOtherKeys
+	// must not spill over).
+	t.kittyFlags = 0
+	t.kittyStack = nil
+	t.modifyOtherKeys = 0
+	// tide: cursor shape (DECSCUSR) — xterm's DECSTR does not reset it,
+	// but resetting here gives a clean slate across app switches.
+	t.cursorShape = 0
 }
 
 func (t *State) reset() {
