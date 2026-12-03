@@ -40,6 +40,14 @@ func New(cols, rows, historyMax int, answerback io.Writer) *Term {
 func (t *Term) Write(p []byte) (int, error) {
 	t.State.lock()
 	defer t.State.unlock()
+	// tide: output that begins and ends inside the same held synchronized
+	// update changes nothing the view API presents (see Presented).
+	held, epoch := t.syncHeld(), t.sync.epoch
+	defer func() {
+		if !(held && epoch == t.sync.epoch && t.syncHeld()) {
+			t.presented++
+		}
+	}()
 	buf := p
 	if len(t.pending) > 0 {
 		buf = append(t.pending, p...)
@@ -63,6 +71,7 @@ func (t *Term) Resize(cols, rows int) {
 	t.State.lock()
 	defer t.State.unlock()
 	t.State.resize(cols, rows)
+	t.presented++
 }
 
 // WithLock runs f while holding the state lock, for callers that need a

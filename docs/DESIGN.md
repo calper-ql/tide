@@ -59,9 +59,12 @@ lock: it lays down the session bar, the frame ring, each pane's bar and content,
 strokes, any open popup, and finally the cursor — all as absolute-positioned ANSI
 (`CSI y;xH` moves, then styled cells). The client writes those bytes verbatim into the alt
 screen. A three-tier dirty model keeps this cheap: a *full* render clears and repaints
-everything (on resize or restore), a *chrome* render repaints the frame and pane bars in
-place with no clear (so hover never flickers), and a plain *content* render repaints only the
-panes whose output changed.
+everything (on resize, restore, or a layout change), a *chrome* render repaints the frame and
+pane bars in place with no clear (so hover never flickers), and a plain *content* render
+repaints only the panes whose output or scroll position changed — wheel scrolling stays in
+this tier, because a clear per wheel notch shows as flashes of black. Every frame is
+bracketed as one synchronized update (DEC mode 2026), so a client terminal that honors the
+mode presents it whole even when it arrives in several reads; others ignore the bracket.
 
 **The render loop** coalesces work: every state change signals the loop, which then waits out
 an 8 ms window (a ~120 fps cap), collapses all the dirt that accumulated, composes exactly
@@ -94,6 +97,12 @@ Two things make it more than a passthrough:
   (DA/DSR/CPR, OSC color, Kitty flags) can never reach a real terminal — so the VT answers
   them itself, writing the reply straight back into the pane's PTY. OSC 52 clipboard writes
   by an inner program are captured and handed to the client's native clipboard tool.
+- **It honors synchronized output.** An app that brackets a repaint in DEC mode 2026 means
+  "don't show the screen in between", and the compositor's clock is not the app's: a render
+  tick can land between two PTY reads of one repaint. While an update is open the VT keeps
+  presenting the screen (and cursor) it opened with; the pane skips repaints that would only
+  resend that picture, and repaints once more if the update lapses unclosed (200 ms). The
+  VT reports the mode as supported when asked (DECRQM).
 - **It snapshots to ANSI for exact reattach.** The VT can serialize its entire live state —
   both screen grids, palette overrides, cursor, scroll region, custom tabs, deviating modes,
   and even a half-finished escape sequence — into a self-contained ANSI stream that a fresh

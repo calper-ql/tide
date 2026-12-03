@@ -302,7 +302,18 @@ func (t *State) handleCSIInter() {
 	case c.inter == '!' && c.mode == 'p': // DECSTR - soft terminal reset
 		t.softReset()
 	case c.inter == '"' && c.mode == 'p': // DECSCL - conformance level; ignored
-	case c.inter == '$' && c.mode == 'p': // DECRQM - request mode; no reply (apps tolerate)
+	case c.inter == '$' && c.mode == 'p': // DECRQM - request mode
+		// tide: answered for synchronized output only — applications ask
+		// before they bracket their repaints, and silence reads as "not
+		// supported". 1 = an update is open, 2 = none is. Every other mode
+		// still gets no reply (apps tolerate).
+		if c.priv && c.arg(0, 0) == 2026 {
+			ps := 2
+			if !t.sync.since.IsZero() {
+				ps = 1
+			}
+			t.w.Write(fmt.Appendf(nil, "\x1b[?2026;%d$y", ps))
+		}
 	default:
 		t.logf("unknown CSI intermediate %q mode %q\n", string(c.inter), string(c.mode))
 	}

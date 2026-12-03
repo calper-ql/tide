@@ -163,8 +163,10 @@ const enterSequences = "\x1b[?1049h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?2004h\
 
 // resetSequences undo everything enterSequences set (in reverse: kitty
 // pop first, alt-screen leave last so the user's screen comes back clean)
-// plus anything the composed render stream may have left (SGR, cursor).
-const resetSequences = "\x1b[<u\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l" +
+// plus anything the composed render stream may have left (SGR, cursor, and
+// — first, so the rest takes effect at once — a synchronized update that a
+// frame cut short by the exit never closed).
+const resetSequences = "\x1b[?2026l\x1b[<u\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l" +
 	"\x1b[0m\x1b[?25h\x1b[?1049l"
 
 // errNested is returned when tide is launched from inside one of its own

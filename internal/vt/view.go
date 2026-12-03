@@ -24,9 +24,15 @@ func (t *Term) ContentSize() (history, rows, cols int) {
 // returned start (the content index of the first view row) is captured
 // under the same lock — a separate ContentSize call could race history
 // growth and shift selection mapping by a line.
+//
+// While the application has a synchronized update open, the content is the
+// one it opened with (see sync.go).
 func (t *Term) View(scroll, rows int) (view [][]Glyph, start int) {
 	t.State.lock()
 	defer t.State.unlock()
+	if t.syncHeld() {
+		return t.syncViewLocked(scroll, rows)
+	}
 	if scroll < 0 {
 		scroll = 0
 	}
@@ -36,19 +42,23 @@ func (t *Term) View(scroll, rows int) (view [][]Glyph, start int) {
 	out := make([][]Glyph, rows)
 	start = t.historyCount - scroll
 	for i := 0; i < rows; i++ {
-		idx := start + i
-		l := t.contentLineLocked(idx)
-		cp := make([]Glyph, t.cols)
-		for x := range cp {
-			if l != nil && x < len(l) {
-				cp[x] = l[x]
-			} else {
-				cp[x] = Glyph{Char: ' ', FG: DefaultFG, BG: DefaultBG}
-			}
-		}
-		out[i] = cp
+		out[i] = viewRow(t.contentLineLocked(start+i), t.cols)
 	}
 	return out, start
+}
+
+// viewRow copies l into a fresh row of exactly cols glyphs, blank where l
+// has none (nil for a row beyond content).
+func viewRow(l line, cols int) []Glyph {
+	cp := make([]Glyph, cols)
+	for x := range cp {
+		if x < len(l) {
+			cp[x] = l[x]
+		} else {
+			cp[x] = Glyph{Char: ' ', FG: DefaultFG, BG: DefaultBG}
+		}
+	}
+	return cp
 }
 
 // contentLineLocked returns the line at a content-space index, or nil when
@@ -68,18 +78,26 @@ func (t *State) contentLineLocked(idx int) line {
 }
 
 // CursorState returns the cursor position on the live screen and whether
-// it should be drawn.
+// it should be drawn — or, while a synchronized update is open, where it
+// was when the update opened: a repaint moves and hides the cursor freely,
+// and none of that is meant to be seen.
 func (t *Term) CursorState() (x, y int, visible bool) {
 	t.State.lock()
 	defer t.State.unlock()
+	if t.syncHeld() {
+		return t.sync.curX, t.sync.curY, !t.sync.hide
+	}
 	return t.cur.X, t.cur.Y, t.mode&ModeHide == 0
 }
 
 // CursorShape returns the DECSCUSR cursor style an inner program set (0 = none
-// set; the client keeps its own default).
+// set; the client keeps its own default). Held like CursorState.
 func (t *Term) CursorShape() int {
 	t.State.lock()
 	defer t.State.unlock()
+	if t.syncHeld() {
+		return t.sync.shape
+	}
 	return t.cursorShape
 }
 

@@ -81,6 +81,18 @@ type overlay struct {
 
 const sgrReset = "\x1b[0m"
 
+// Every composed frame is one synchronized update (DEC private mode 2026):
+// the client terminal keeps showing the previous frame until the closing
+// sequence arrives, then presents the new one whole. A frame reaches the
+// terminal as several reads, and without the bracket it may be drawn between
+// any two of them — after the cursor was hidden, after a full repaint's
+// clear, halfway down the panes. Terminals without the mode ignore both
+// sequences and behave as before.
+const (
+	syncBegin = "\x1b[?2026h"
+	syncEnd   = "\x1b[?2026l"
+)
+
 func cup(b *bytes.Buffer, y, x int) {
 	fmt.Fprintf(b, "\x1b[%d;%dH", y+1, x+1)
 }
@@ -99,7 +111,7 @@ func (w *ws) renderLocked() []byte {
 	}
 	w.th = w.d.themeNow() // one theme per frame; switches land atomically
 	var b bytes.Buffer
-	b.WriteString("\x1b[?25l" + sgrReset)
+	b.WriteString(syncBegin + "\x1b[?25l" + sgrReset)
 	full := w.allDirty
 	// Chrome-only repaints (hover transitions) redraw the frame, bars, and
 	// hover strokes in place — no screen clear, no content redraw — so moving
@@ -166,6 +178,7 @@ func (w *ws) renderLocked() []byte {
 		w.renderOverlayLocked(&b)
 	}
 	w.placeCursorLocked(&b)
+	b.WriteString(syncEnd)
 	w.dirtyPanes = map[string]bool{}
 	w.allDirty = false
 	w.chromeDirty = false

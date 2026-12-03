@@ -8,6 +8,7 @@ import (
 	"log"
 	"reflect"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -142,6 +143,17 @@ type State struct {
 	historyStart int
 	historyCount int
 	histScrolled int
+	// tide: lines that have left the FRONT of history (overwritten by a full
+	// ring, or cleared), ever. A held synchronized update uses the distance
+	// it has moved to find the history lines it opened with.
+	histDropped uint64
+
+	// tide: synchronized output (DEC private mode 2026); see sync.go.
+	// presented counts changes to what the view API shows, and clock is
+	// time.Now except under test.
+	sync      syncState
+	presented uint64
+	clock     func() time.Time
 
 	// tide: bytes of the in-flight (incomplete) escape sequence, so a
 	// snapshot taken mid-sequence can hand them to the continuation stream.
@@ -171,6 +183,7 @@ func newState(w io.Writer) *State {
 	return &State{
 		w:             w,
 		colorOverride: make(map[Color]Color),
+		clock:         time.Now,
 	}
 }
 
@@ -403,6 +416,8 @@ func (t *State) softReset() {
 	// tide: cursor shape (DECSCUSR) — xterm's DECSTR does not reset it,
 	// but resetting here gives a clean slate across app switches.
 	t.cursorShape = 0
+	// tide: a reset is not part of anyone's repaint; show it.
+	t.syncEnd()
 }
 
 func (t *State) reset() {
@@ -431,6 +446,7 @@ func (t *State) reset() {
 	t.modifyOtherKeys = 0
 	t.histScrolled = 0
 	t.altSaved = false
+	t.syncEnd() // tide: nor does a held update survive a hard reset
 	// tide: clear the WHOLE screen — upstream transposed the args
 	// (rows-1,cols-1), wiping only a square corner.
 	t.clearAll()
@@ -455,6 +471,9 @@ func (t *State) resize(cols, rows int) bool {
 	if cols < 1 || rows < 1 {
 		return false
 	}
+	// tide: a screen captured at the old size cannot stand in for the new
+	// one; an update open across a resize is shown live from here on.
+	t.syncEnd()
 	alt := t.mode&ModeAltScreen != 0
 	oldRows, oldCols := t.rows, t.cols
 	mincols := min(cols, oldCols)
@@ -789,6 +808,12 @@ func (t *State) setMode(priv bool, set bool, args []int) {
 				t.modMode(set, ModeMouseSgr)
 			case 2004: // tide: bracketed paste reporting
 				t.modMode(set, ModeBracketedPaste)
+			case 2026: // tide: synchronized output; see sync.go
+				if set {
+					t.syncOpen()
+				} else {
+					t.syncEnd()
+				}
 			case 1034:
 				t.modMode(set, Mode8bit)
 			case 1049, // = 1047 and 1048

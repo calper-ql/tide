@@ -66,6 +66,9 @@ type pane struct {
 	rows    int
 	dead    bool // shell exited; restart is an explicit user action
 	closing bool
+	// syncWake repaints the pane when a synchronized update lapses; see
+	// readLoop.
+	syncWake *time.Timer
 
 	cpMu      sync.Mutex
 	cpTimer   *time.Timer
@@ -262,7 +265,14 @@ func (p *pane) readLoop(ptmx *os.File) {
 		n, err := ptmx.Read(buf)
 		if n > 0 {
 			p.mu.Lock()
+			was := p.term.Presented()
 			p.term.Write(buf[:n])
+			// A read that lands wholly inside a synchronized update (DEC
+			// mode 2026) changes nothing the compositor would paint: the
+			// VT keeps presenting the screen the update opened with, and a
+			// repaint now would only resend it.
+			changed := p.term.Presented() != was
+			p.armSyncWakeLocked()
 			clips := p.term.DrainClips()
 			p.mu.Unlock()
 			for _, ev := range clips {
@@ -270,13 +280,30 @@ func (p *pane) readLoop(ptmx *os.File) {
 					p.hook.clip(ev.Target, ev.Text)
 				}
 			}
-			p.hook.dirty()
+			if changed {
+				p.hook.dirty()
+			}
 			p.scheduleCheckpoint()
 		}
 		if err != nil {
 			ptmx.Close()
 			return
 		}
+	}
+}
+
+// armSyncWakeLocked keeps one repaint scheduled for the moment the VT stops
+// holding its screen back for an open synchronized update. An update that
+// closes announces itself — the read carrying the close dirties the pane —
+// but one that lapses (its application hung, or died mid-repaint) changes
+// what the VT presents with no output to say so. Callers hold p.mu.
+func (p *pane) armSyncWakeLocked() {
+	if p.syncWake != nil {
+		p.syncWake.Stop()
+		p.syncWake = nil
+	}
+	if until, held := p.term.SyncPending(); held && !p.closing {
+		p.syncWake = time.AfterFunc(time.Until(until), p.hook.dirty)
 	}
 }
 
@@ -348,6 +375,7 @@ func (p *pane) shutdown() {
 		p.checkpointNow()
 		p.mu.Lock()
 		p.closing = true
+		p.armSyncWakeLocked() // closing: disarms
 		cmd, dead := p.cmd, p.dead
 		p.mu.Unlock()
 		p.stopCheckpoints()

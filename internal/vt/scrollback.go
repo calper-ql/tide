@@ -26,6 +26,7 @@ func (t *State) pushHistory(l line) {
 	}
 	t.history[t.historyStart] = cp
 	t.historyStart = (t.historyStart + 1) % cap(t.history)
+	t.histDropped++
 }
 
 // popHistory drops the n newest history lines — resize growth pulls them
@@ -49,6 +50,7 @@ func (t *State) HistoryLen() int {
 // clearHistory drops all scrollback (ED 3 / CSI 3 J). The visible screen is
 // untouched.
 func (t *State) clearHistory() {
+	t.histDropped += uint64(t.historyCount)
 	t.history = t.history[:0]
 	t.historyStart = 0
 	t.historyCount = 0

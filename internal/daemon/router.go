@@ -155,12 +155,12 @@ func (w *ws) routeKeyLocked(conn *protocol.Conn, ev input.Event) {
 
 // snapLiveLocked returns a scrolled-back pane to the live view; anything
 // that sends input to a pane goes through it, so typing or pasting always
-// lands where the user can see it.
+// lands where the user can see it. Like the wheel, this dirties only the
+// pane: the bar's scroll indicator repaints with every frame anyway.
 func (w *ws) snapLiveLocked(paneID string) {
 	if w.scroll[paneID] != 0 {
 		w.scroll[paneID] = 0
 		w.dirtyPanes[paneID] = true
-		w.allDirty = true // bar scroll indicator
 		w.signalRender()
 	}
 }
@@ -603,8 +603,11 @@ func (w *ws) wheelLocked(conn *protocol.Conn, paneID string, ev input.Event) {
 		s -= wheelStep
 	}
 	w.scroll[paneID] = clampInt(s, 0, hist)
+	// Only the pane's content changed. The bar (and with it the scroll
+	// indicator) repaints with every frame, so this must not be promoted to
+	// an all-dirty render: that clears the screen and rebuilds it per wheel
+	// notch, which a fast scroll shows as flashes of black.
 	w.dirtyPanes[paneID] = true
-	w.allDirty = true // bar indicator
 	w.signalRender()
 }
 

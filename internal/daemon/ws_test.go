@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/calper-ql/tide/internal/input"
 	"github.com/calper-ql/tide/internal/layout"
 	"github.com/calper-ql/tide/internal/protocol"
 	"github.com/calper-ql/tide/internal/session"
@@ -353,6 +354,61 @@ func TestWheelScrollsIntoHistoryAndKeyReturnsLive(t *testing.T) {
 	withWS(w, func() {
 		if w.scroll[paneID] != 0 {
 			t.Fatal("a keystroke must return the pane to live")
+		}
+	})
+}
+
+// TestWheelScrollDoesNotClearScreen pins the no-flash fix for scrolling: a
+// wheel notch, and the snap back to live, repaint the pane and the bar's
+// indicator in place. Promoting either to an all-dirty render clears the
+// screen (\x1b[2J) and rebuilds it once per notch — on a fast scroll that is
+// a strobe of half-drawn frames on black.
+func TestWheelScrollDoesNotClearScreen(t *testing.T) {
+	w, conn, s := newTestWS(t)
+	s.waitFor(t, "first frame", func() bool { return s.contains("1:") })
+
+	withWS(w, func() {
+		paneID := w.lay.FocusedPane()
+		p := w.panes[paneID]
+		for i := 0; i < 120; i++ {
+			fmt.Fprintf(p.term, "history-filler-%d\r\n", i)
+		}
+		w.renderLocked() // clean slate: nothing dirty going in
+
+		w.wheelLocked(conn, paneID, input.Event{Type: input.EvMouse, Mouse: input.MouseWheelUp})
+		if w.scroll[paneID] != wheelStep {
+			t.Fatalf("scroll = %d after one notch up, want %d", w.scroll[paneID], wheelStep)
+		}
+		if w.allDirty {
+			t.Fatal("a wheel notch was promoted to an all-dirty render (full clear + repaint)")
+		}
+		if !w.dirtyPanes[paneID] {
+			t.Fatal("a wheel notch did not dirty the scrolled pane")
+		}
+		frame := w.renderLocked()
+		if bytes.Contains(frame, []byte("\x1b[2J")) {
+			t.Fatal("the scroll frame cleared the whole screen (the flash)")
+		}
+		// Everything the notch changed still paints without the clear.
+		for _, want := range []string{"SCROLL 3", " +3 ", "history-filler-"} {
+			if !bytes.Contains(frame, []byte(want)) {
+				t.Fatalf("scroll frame is missing %q", want)
+			}
+		}
+
+		w.snapLiveLocked(paneID)
+		if w.allDirty {
+			t.Fatal("snapping back to live was promoted to an all-dirty render")
+		}
+		frame = w.renderLocked()
+		if bytes.Contains(frame, []byte("\x1b[2J")) {
+			t.Fatal("the snap-to-live frame cleared the whole screen")
+		}
+		if bytes.Contains(frame, []byte("SCROLL")) || bytes.Contains(frame, []byte(" +3 ")) {
+			t.Fatal("the snap-to-live frame still shows the scroll indicator")
+		}
+		if !bytes.Contains(frame, []byte("history-filler-119")) {
+			t.Fatal("the snap-to-live frame did not repaint the live view")
 		}
 	})
 }
@@ -901,6 +957,49 @@ func TestHoverRepaintDoesNotClearScreen(t *testing.T) {
 		if !bytes.Contains(frame, []byte("┃")) {
 			t.Fatal("chrome repaint did not draw the hover highlight")
 		}
+	})
+}
+
+// TestFramesAreSynchronizedUpdates pins that every composed frame — full
+// repaint, chrome-only, content-only, nothing-dirty — is exactly one
+// synchronized update (mode 2026): opened first, closed last. A client
+// terminal that honors the mode then never presents a frame half-drawn,
+// which matters most for the full repaints that still clear the screen.
+func TestFramesAreSynchronizedUpdates(t *testing.T) {
+	w, _, s := newTestWS(t)
+	s.waitFor(t, "first frame", func() bool { return s.contains("1:") })
+	if !s.contains(syncBegin) || !s.contains(syncEnd) {
+		t.Fatal("the attach frame is not a synchronized update")
+	}
+
+	withWS(w, func() {
+		paneID := w.lay.FocusedPane()
+		check := func(kind string, frame []byte) {
+			t.Helper()
+			if !bytes.HasPrefix(frame, []byte(syncBegin)) {
+				t.Fatalf("%s frame does not open a synchronized update first: %q", kind, frame[:min(len(frame), 24)])
+			}
+			if !bytes.HasSuffix(frame, []byte(syncEnd)) {
+				t.Fatalf("%s frame does not close its synchronized update last", kind)
+			}
+			if n := bytes.Count(frame, []byte(syncBegin)); n != 1 {
+				t.Fatalf("%s frame opens %d synchronized updates, want 1", kind, n)
+			}
+			if n := bytes.Count(frame, []byte(syncEnd)); n != 1 {
+				t.Fatalf("%s frame closes %d synchronized updates, want 1", kind, n)
+			}
+		}
+		w.allDirty = true
+		full := w.renderLocked()
+		check("full", full)
+		if !bytes.Contains(full, []byte("\x1b[2J")) {
+			t.Fatal("a full repaint no longer clears; this test assumed it does")
+		}
+		w.chromeDirty = true
+		check("chrome", w.renderLocked())
+		w.dirtyPanes[paneID] = true
+		check("content", w.renderLocked())
+		check("idle", w.renderLocked())
 	})
 }
 
